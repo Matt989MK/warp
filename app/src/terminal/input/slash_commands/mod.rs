@@ -133,6 +133,7 @@ pub fn slash_command_is_supported_in_tui(command: &StaticCommand) -> bool {
         || command.name == commands::COMPACT.name
         || command.name == commands::PLAN.name
         || command.name == commands::CONVERSATIONS.name
+        || command.name == commands::MODEL.name
 }
 /// Records a static slash command accepted from either the GUI or TUI surface.
 pub fn record_static_slash_command_accepted(

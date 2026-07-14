@@ -1,4 +1,4 @@
-use super::slash_command_is_submitted_as_prompt;
+use super::{slash_command_is_submitted_as_prompt, slash_command_is_supported_in_tui};
 use crate::features::FeatureFlag;
 use crate::search::slash_command_menu::static_commands::{commands, Availability};
 const BASELINE_AVAILABILITY: Availability = Availability::AGENT_VIEW
@@ -33,6 +33,13 @@ fn slash_command_is_submitted_as_prompt_only_for_prompt_commands() {
         &commands::CONVERSATIONS
     ));
     assert!(!slash_command_is_submitted_as_prompt(&commands::QUEUE));
+}
+
+#[test]
+fn model_command_is_supported_in_tui_without_becoming_a_prompt_command() {
+    assert!(slash_command_is_supported_in_tui(&commands::MODEL));
+    assert!(!slash_command_is_submitted_as_prompt(&commands::MODEL));
+    assert!(commands::MODEL.argument.is_none());
 }
 
 #[test]
