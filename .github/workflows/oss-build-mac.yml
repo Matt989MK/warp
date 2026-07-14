@@ -1,0 +1,53 @@
+name: Build WarpOss.app (macOS)
+
+# Builds the OSS Warp app on a GitHub-hosted Apple-silicon runner and uploads
+# WarpOss.app as a downloadable artifact. Lets us build off the local machine.
+on:
+  push:
+    branches: [feat/conductor]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-14  # Apple silicon (arm64), matches aarch64-apple-darwin
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install protobuf (protoc)
+        run: brew install protobuf
+
+      - name: Ensure Metal toolchain (no-op if already present)
+        run: xcodebuild -downloadComponent MetalToolchain || true
+
+      - name: Set up Rust (pinned by rust-toolchain.toml)
+        run: |
+          rustup show
+          rustup target add aarch64-apple-darwin
+
+      - name: Cache cargo build
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install cargo-bundle (fork that supports --profile)
+        run: cargo install cargo-bundle --git https://github.com/burtonageo/cargo-bundle --rev ae4c76e92c08774bf54ff077b1c52e3d1cd6c16d
+
+      - name: Build + bundle WarpOss.app (no launch)
+        env:
+          WARP_SKIP_GCLOUD_AUTH: "1"
+          WARP_SKIP_COMMON_SKILLS_INSTALL: "1"
+        run: ./script/run --dont-open
+
+      - name: Zip the app bundle
+        run: |
+          APP="target/debug/bundle/osx/WarpOss.app"
+          ditto -c -k --keepParent "$APP" WarpOss.app.zip
+
+      - name: Upload WarpOss.app artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: WarpOss-app
+          path: WarpOss.app.zip
+          if-no-files-found: error

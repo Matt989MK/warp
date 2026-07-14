@@ -48,6 +48,7 @@ use warpui_core::{
 use crate::autoupdate::{TuiAutoupdater, TuiAutoupdaterEvent};
 use crate::clipboard::copy_to_clipboard;
 use crate::conversation_selection::TuiConversationSelection;
+use crate::checklist_dashboard::render_checklist_dashboard;
 use crate::exit_confirmation::{ExitConfirmation, CTRL_C_EXIT_WINDOW};
 use crate::inline_menu::{TuiInlineMenu, MAX_INLINE_MENU_ROWS};
 use crate::input::{TuiInputView, TuiInputViewEvent};
@@ -167,6 +168,9 @@ pub(crate) enum TuiTerminalSessionAction {
     /// Click on the footer's usage entry: flips the persisted credits⇄cost
     /// display-mode setting.
     ToggleUsageDisplay,
+    /// Ctrl-t: toggles the multi-agent checklist dashboard (the "one window"
+    /// view aggregating every live agent's checklist). See `checklist_dashboard`.
+    ToggleChecklistDashboard,
 }
 
 /// The authenticated terminal/session surface rendered inside [`RootTuiView`].
@@ -200,18 +204,29 @@ pub(crate) struct TuiTerminalSessionView {
     transient_hint: TransientHint,
     conversation_restore_state: ConversationRestoreState,
     exit_summary: TuiExitSummaryHandle,
+    /// Whether the multi-agent checklist dashboard overlay is visible. Toggled
+    /// by ctrl-t (see [`TuiTerminalSessionAction::ToggleChecklistDashboard`]).
+    show_checklist_dashboard: bool,
 }
 
 /// Registers the session surface's keybindings. Called once at TUI startup
 /// from `keybindings::init`. Ctrl-c is a fixed (non-remappable) binding,
 /// mirroring peer agent CLIs that treat it as reserved.
 pub(crate) fn init(app: &mut AppContext) {
-    app.register_fixed_bindings([FixedBinding::new(
-        "ctrl-c",
-        TuiTerminalSessionAction::Interrupt,
-        id!(TuiTerminalSessionView::ui_name()),
-    )
-    .with_group(TUI_BINDING_GROUP)]);
+    app.register_fixed_bindings([
+        FixedBinding::new(
+            "ctrl-c",
+            TuiTerminalSessionAction::Interrupt,
+            id!(TuiTerminalSessionView::ui_name()),
+        )
+        .with_group(TUI_BINDING_GROUP),
+        FixedBinding::new(
+            "ctrl-t",
+            TuiTerminalSessionAction::ToggleChecklistDashboard,
+            id!(TuiTerminalSessionView::ui_name()),
+        )
+        .with_group(TUI_BINDING_GROUP),
+    ]);
 }
 
 impl TuiTerminalSessionView {
@@ -613,6 +628,7 @@ impl TuiTerminalSessionView {
             transient_hint: TransientHint::default(),
             conversation_restore_state: ConversationRestoreState::Idle,
             exit_summary,
+            show_checklist_dashboard: false,
         }
     }
 
@@ -1464,6 +1480,16 @@ impl TuiView for TuiTerminalSessionView {
         // slot; the first accepted submission produces a visible block, which
         // swaps the transcript back in.
         let mut content = TuiFlex::column();
+        // The multi-agent checklist dashboard sits above the transcript when
+        // toggled on (ctrl-t): one aggregated panel of every live agent's
+        // checklist. Read-only mirror; see `checklist_dashboard`.
+        if self.show_checklist_dashboard {
+            content = content.child(
+                TuiContainer::new(render_checklist_dashboard(ctx))
+                    .with_padding_bottom(1)
+                    .finish(),
+            );
+        }
         if self.transcript.as_ref(ctx).is_empty() {
             content = content.flex_child(render_zero_state(
                 self.current_working_directory(ctx).as_deref(),
@@ -1552,6 +1578,10 @@ impl TypedActionView for TuiTerminalSessionView {
         match action {
             TuiTerminalSessionAction::Interrupt => self.handle_interrupt(ctx),
             TuiTerminalSessionAction::ToggleUsageDisplay => self.toggle_usage_display(ctx),
+            TuiTerminalSessionAction::ToggleChecklistDashboard => {
+                self.show_checklist_dashboard = !self.show_checklist_dashboard;
+                ctx.notify();
+            }
         }
     }
 }

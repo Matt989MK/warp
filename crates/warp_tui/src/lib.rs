@@ -10,6 +10,7 @@
 mod agent_block;
 mod agent_block_sections;
 mod autoupdate;
+mod checklist_dashboard;
 mod clipboard;
 pub mod input;
 pub mod root_view;
