@@ -2,9 +2,9 @@
 
 use warp::tui_export::AcceptSlashCommandOrSavedPrompt;
 use warpui_core::elements::tui::{
-    TuiBuffer, TuiConstraint, TuiContainer, TuiElement, TuiEvent, TuiEventContext, TuiFlex,
-    TuiLayoutContext, TuiPaintContext, TuiPoint, TuiPresentationContext, TuiScreenPoint, TuiSize,
-    TuiText,
+    TuiConstraint, TuiContainer, TuiElement, TuiEvent, TuiEventContext, TuiFlex, TuiLayoutContext,
+    TuiPaintContext, TuiPaintSurface, TuiPresentationContext, TuiScreenPoint, TuiScreenPosition,
+    TuiSize, TuiText,
 };
 use warpui_core::elements::CrossAxisAlignment;
 use warpui_core::{AppContext, ModelAsRef, ModelHandle, UpdateModel};
@@ -154,12 +154,12 @@ impl TuiElement for TuiInlineMenuElement {
 
     fn render(
         &mut self,
-        buffer_origin: TuiPoint,
-        buffer: &mut TuiBuffer,
+        origin: TuiScreenPosition,
+        surface: &mut TuiPaintSurface<'_>,
         ctx: &mut TuiPaintContext,
     ) {
         if let Some(content) = self.content.as_mut() {
-            content.render(buffer_origin, buffer, ctx);
+            content.render(origin, surface, ctx);
         }
     }
 

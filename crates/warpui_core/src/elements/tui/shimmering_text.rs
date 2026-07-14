@@ -13,8 +13,8 @@
 use std::time::Duration;
 
 use super::{
-    Color, Modifier, TuiBuffer, TuiConstraint, TuiElement, TuiLayoutContext, TuiPaintContext,
-    TuiPoint, TuiRect, TuiScreenPoint, TuiSize, TuiStyle,
+    Color, Modifier, TuiConstraint, TuiElement, TuiLayoutContext, TuiPaintContext, TuiPaintSurface,
+    TuiScreenPoint, TuiScreenPosition, TuiSize, TuiStyle,
 };
 use crate::color::ColorU;
 use crate::elements::animation::AnimationClock;
@@ -90,16 +90,15 @@ impl TuiElement for TuiShimmeringText {
 
     fn render(
         &mut self,
-        buffer_origin: TuiPoint,
-        buffer: &mut TuiBuffer,
+        origin: TuiScreenPosition,
+        surface: &mut TuiPaintSurface<'_>,
         ctx: &mut TuiPaintContext,
     ) {
-        self.origin = Some(ctx.screen_point(buffer_origin));
+        self.origin = Some(ctx.scene_point(origin));
         let Some(size) = self.size else {
             return;
         };
-        let area = TuiRect::new(buffer_origin.x, buffer_origin.y, size.width, size.height);
-        if area.is_empty() {
+        if size.width == 0 || size.height == 0 {
             return;
         }
 
@@ -107,10 +106,8 @@ impl TuiElement for TuiShimmeringText {
         let center = shimmer_math::shimmer_center(glyph_count, self.clock.elapsed(), &self.config);
 
         for (index, char) in self.text.chars().enumerate() {
-            let x = area
-                .x
-                .saturating_add(index.min(usize::from(u16::MAX)) as u16);
-            if x >= area.right() {
+            let x = index.min(usize::from(u16::MAX)) as u16;
+            if x >= size.width {
                 break;
             }
             let intensity = shimmer_math::intensity_at(index, center, &self.config);
@@ -119,7 +116,7 @@ impl TuiElement for TuiShimmeringText {
             let style = TuiStyle::default()
                 .fg(Color::Rgb(color.r, color.g, color.b))
                 .add_modifier(self.modifier);
-            if let Some(cell) = buffer.cell_mut((x, area.y)) {
+            if let Some(cell) = surface.cell_mut(origin.offset(i32::from(x), 0)) {
                 cell.set_symbol(char.to_string().as_str()).set_style(style);
             }
         }

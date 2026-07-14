@@ -4,8 +4,8 @@ use std::rc::Rc;
 use super::TuiHoverable;
 use crate::elements::tui::test_support::{dispatch_presented_event, with_event_context};
 use crate::elements::tui::{
-    TuiBuffer, TuiConstraint, TuiElement, TuiEvent, TuiEventContext, TuiLayoutContext,
-    TuiPaintContext, TuiPoint, TuiScreenPoint, TuiSize, TuiText,
+    TuiConstraint, TuiElement, TuiEvent, TuiEventContext, TuiLayoutContext, TuiPaintContext,
+    TuiPaintSurface, TuiPoint, TuiScreenPoint, TuiScreenPosition, TuiSize, TuiText,
 };
 use crate::elements::MouseStateHandle;
 use crate::event::ModifiersState;
@@ -188,11 +188,11 @@ impl TuiElement for AlwaysHandles {
 
     fn render(
         &mut self,
-        buffer_origin: TuiPoint,
-        _buffer: &mut TuiBuffer,
+        origin: TuiScreenPosition,
+        _surface: &mut TuiPaintSurface<'_>,
         ctx: &mut TuiPaintContext,
     ) {
-        self.origin = Some(ctx.screen_point(buffer_origin));
+        self.origin = Some(ctx.scene_point(origin));
     }
 
     fn size(&self) -> Option<TuiSize> {

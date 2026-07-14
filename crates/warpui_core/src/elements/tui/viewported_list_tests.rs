@@ -9,8 +9,9 @@ use super::{
 };
 use crate::elements::tui::{
     Modifier, TuiBuffer, TuiBufferExt, TuiConstraint, TuiElement, TuiEvent, TuiEventContext,
-    TuiLayoutContext, TuiPaintContext, TuiPoint, TuiRect, TuiScreenPoint, TuiScrollable,
-    TuiScrollableElement, TuiSelectable, TuiSelectionHandle, TuiSize, TuiText,
+    TuiLayoutContext, TuiPaintContext, TuiPaintSurface, TuiPoint, TuiRect, TuiScreenPoint,
+    TuiScreenPosition, TuiScrollable, TuiScrollableElement, TuiSelectable, TuiSelectionHandle,
+    TuiSize, TuiText,
 };
 use crate::event::ModifiersState;
 use crate::presenter::tui::TuiPresenter;
@@ -108,8 +109,8 @@ impl TuiElement for LayoutCountingElement {
     /// Paints nothing.
     fn render(
         &mut self,
-        _buffer_origin: TuiPoint,
-        _buffer: &mut TuiBuffer,
+        _origin: TuiScreenPosition,
+        _surface: &mut TuiPaintSurface<'_>,
         _ctx: &mut TuiPaintContext,
     ) {
     }
@@ -182,7 +183,10 @@ fn render_viewport(app: &App, viewport: &mut impl TuiElement, size: TuiSize) -> 
         let area = TuiRect::new(0, 0, size.width, size.height);
         let mut buffer = TuiBuffer::empty(area);
         let mut paint_ctx = TuiPaintContext::new(&mut rendered_views);
-        viewport.render(TuiPoint::new(0, 0), &mut buffer, &mut paint_ctx);
+        {
+            let mut surface = TuiPaintSurface::new(&mut buffer);
+            viewport.render(TuiScreenPosition::new(0, 0), &mut surface, &mut paint_ctx);
+        }
         buffer.to_lines()
     })
 }
@@ -198,7 +202,10 @@ fn mouse(app: &App, element: &mut impl TuiElement, size: TuiSize, event: TuiEven
         let area = TuiRect::new(0, 0, size.width, size.height);
         let mut buffer = TuiBuffer::empty(area);
         let mut paint_ctx = TuiPaintContext::new(&mut rendered_views);
-        element.render(TuiPoint::new(0, 0), &mut buffer, &mut paint_ctx);
+        {
+            let mut surface = TuiPaintSurface::new(&mut buffer);
+            element.render(TuiScreenPosition::new(0, 0), &mut surface, &mut paint_ctx);
+        }
         let (scene, _, _) = paint_ctx.finish();
         let mut event_ctx = TuiEventContext::new(Rc::new(scene), &mut rendered_views);
         event_ctx.set_origin_view(Some(EntityId::new()));
@@ -221,9 +228,20 @@ fn mouse_in_area(
             rendered_views: &mut rendered_views,
         };
         element.layout(TuiConstraint::tight(size), &mut ctx, app_ctx);
-        let mut event_ctx = TuiEventContext::default();
+        let mut buffer = TuiBuffer::empty(TuiRect::new(0, 0, area.right(), area.bottom()));
+        let mut paint_ctx = TuiPaintContext::new(&mut rendered_views);
+        {
+            let mut surface = TuiPaintSurface::new(&mut buffer);
+            element.render(
+                TuiScreenPosition::new(i32::from(area.x), i32::from(area.y)),
+                &mut surface,
+                &mut paint_ctx,
+            );
+        }
+        let (scene, _, _) = paint_ctx.finish();
+        let mut event_ctx = TuiEventContext::new(Rc::new(scene), &mut rendered_views);
         event_ctx.set_origin_view(Some(EntityId::new()));
-        element.dispatch_event(&event, area, &mut event_ctx, &mut ctx, app_ctx)
+        element.dispatch_event(&event, &mut event_ctx, app_ctx)
     })
 }
 
@@ -237,7 +255,12 @@ fn render_in_area(app: &App, element: &mut impl TuiElement, size: TuiSize, area:
         element.layout(TuiConstraint::tight(size), &mut ctx, app_ctx);
         let mut buffer = TuiBuffer::empty(TuiRect::new(0, 0, area.right(), area.bottom()));
         let mut paint_ctx = TuiPaintContext::new(&mut rendered_views);
-        element.render(area, &mut buffer, &mut paint_ctx);
+        let mut surface = TuiPaintSurface::new(&mut buffer);
+        element.render(
+            TuiScreenPosition::new(i32::from(area.x), i32::from(area.y)),
+            &mut surface,
+            &mut paint_ctx,
+        );
     });
 }
 
@@ -286,7 +309,10 @@ fn wheel_with_notify_count(
         let area = TuiRect::new(0, 0, size.width, size.height);
         let mut buffer = TuiBuffer::empty(area);
         let mut paint_ctx = TuiPaintContext::new(&mut rendered_views);
-        viewport.render(TuiPoint::new(0, 0), &mut buffer, &mut paint_ctx);
+        {
+            let mut surface = TuiPaintSurface::new(&mut buffer);
+            viewport.render(TuiScreenPosition::new(0, 0), &mut surface, &mut paint_ctx);
+        }
         let (scene, _, _) = paint_ctx.finish();
         let mut event_ctx = TuiEventContext::new(Rc::new(scene), &mut rendered_views);
         event_ctx.set_origin_view(Some(EntityId::new()));
@@ -510,7 +536,10 @@ fn selectable_viewport_highlights_and_copies_linear_rows() {
             let area = TuiRect::new(0, 0, size.width, size.height);
             let mut buffer = TuiBuffer::empty(area);
             let mut paint_ctx = TuiPaintContext::new(&mut rendered_views);
-            element.render(TuiPoint::new(0, 0), &mut buffer, &mut paint_ctx);
+            {
+                let mut surface = TuiPaintSurface::new(&mut buffer);
+                element.render(TuiScreenPosition::new(0, 0), &mut surface, &mut paint_ctx);
+            }
             buffer
         });
         assert!(buffer[(0, 0)].modifier.contains(Modifier::REVERSED));
@@ -600,9 +629,10 @@ fn selection_reverse_toggles_existing_modifier() {
     let area = TuiRect::new(0, 0, 2, 1);
     let mut buffer = TuiBuffer::empty(area);
     buffer[(0, 0)].modifier.insert(Modifier::REVERSED);
-
-    super::toggle_selection_reverse(&mut buffer, area);
-
+    {
+        let mut surface = TuiPaintSurface::new(&mut buffer);
+        super::toggle_selection_reverse(&mut surface, TuiScreenPosition::new(0, 0), area.as_size());
+    }
     assert!(!buffer[(0, 0)].modifier.contains(Modifier::REVERSED));
     assert!(buffer[(1, 0)].modifier.contains(Modifier::REVERSED));
 }
@@ -1074,11 +1104,11 @@ impl TuiElement for CursorElement {
 
     fn render(
         &mut self,
-        buffer_origin: TuiPoint,
-        _buffer: &mut TuiBuffer,
+        position: TuiScreenPosition,
+        _surface: &mut TuiPaintSurface<'_>,
         ctx: &mut TuiPaintContext,
     ) {
-        let origin = ctx.screen_point(buffer_origin);
+        let origin = ctx.scene_point(position);
         self.origin = Some(origin);
         ctx.set_terminal_cursor(TuiScreenPoint::new(
             origin.x.saturating_add(i32::from(self.cursor.0)),

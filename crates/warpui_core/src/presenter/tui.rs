@@ -42,8 +42,8 @@ use std::rc::Rc;
 use instant::Instant;
 
 use crate::elements::tui::{
-    TuiBuffer, TuiConstraint, TuiElement, TuiLayoutContext, TuiPaintContext, TuiPoint,
-    TuiPresentationContext, TuiRect, TuiScene, TuiSize,
+    TuiBuffer, TuiConstraint, TuiElement, TuiLayoutContext, TuiPaintContext, TuiPaintSurface,
+    TuiPresentationContext, TuiRect, TuiScene, TuiScreenPosition, TuiSize,
 };
 use crate::{AppContext, EntityIdMap, TuiView, ViewHandle, WindowId, WindowInvalidation};
 
@@ -259,7 +259,14 @@ fn paint(
 ) -> (TuiFrame, TuiScene) {
     let mut buffer = TuiBuffer::empty(buffer_rect_for(area));
     let mut ctx = TuiPaintContext::new(rendered_views);
-    root.render(TuiPoint::new(arranged.x, arranged.y), &mut buffer, &mut ctx);
+    {
+        let mut surface = TuiPaintSurface::new(&mut buffer);
+        root.render(
+            TuiScreenPosition::new(i32::from(arranged.x), i32::from(arranged.y)),
+            &mut surface,
+            &mut ctx,
+        );
+    }
 
     let (scene, repaint_at, terminal_cursor) = ctx.finish();
     let cursor = terminal_cursor.and_then(|point| {

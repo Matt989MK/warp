@@ -6,9 +6,9 @@ use ratatui::style::Color;
 use super::TuiContainer;
 use crate::elements::tui::test_support::{render_to_lines, with_event_context};
 use crate::elements::tui::{
-    TuiBuffer, TuiChildView, TuiConstraint, TuiElement, TuiEvent, TuiEventHandler,
-    TuiLayoutContext, TuiPaintContext, TuiPoint, TuiPresentationContext, TuiRect, TuiScreenPoint,
-    TuiSize, TuiText,
+    TuiChildView, TuiConstraint, TuiElement, TuiEvent, TuiEventHandler, TuiLayoutContext,
+    TuiPaintContext, TuiPaintSurface, TuiPresentationContext, TuiRect, TuiScreenPoint,
+    TuiScreenPosition, TuiSize, TuiText,
 };
 use crate::event::KeyEventDetails;
 use crate::keymap::Keystroke;
@@ -172,11 +172,11 @@ impl TuiElement for CursorElement {
 
     fn render(
         &mut self,
-        buffer_origin: TuiPoint,
-        _buffer: &mut TuiBuffer,
+        position: TuiScreenPosition,
+        _surface: &mut TuiPaintSurface<'_>,
         ctx: &mut TuiPaintContext,
     ) {
-        let origin = ctx.screen_point(buffer_origin);
+        let origin = ctx.scene_point(position);
         self.origin = Some(origin);
         ctx.set_terminal_cursor(origin);
     }

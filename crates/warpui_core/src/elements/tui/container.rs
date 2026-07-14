@@ -25,8 +25,9 @@
 use ratatui::style::Color;
 
 use super::{
-    TuiBuffer, TuiConstraint, TuiElement, TuiEvent, TuiEventContext, TuiLayoutContext,
-    TuiPaintContext, TuiPoint, TuiPresentationContext, TuiRect, TuiScreenPoint, TuiSize, TuiStyle,
+    TuiConstraint, TuiElement, TuiEvent, TuiEventContext, TuiLayoutContext, TuiPaintContext,
+    TuiPaintSurface, TuiPresentationContext, TuiRect, TuiScreenPoint, TuiScreenPosition, TuiSize,
+    TuiStyle,
 };
 use crate::AppContext;
 
@@ -210,15 +211,15 @@ impl TuiElement for TuiContainer {
 
     fn render(
         &mut self,
-        buffer_origin: TuiPoint,
-        buffer: &mut TuiBuffer,
+        origin: TuiScreenPosition,
+        surface: &mut TuiPaintSurface<'_>,
         ctx: &mut TuiPaintContext,
     ) {
-        self.origin = Some(ctx.screen_point(buffer_origin));
+        self.origin = Some(ctx.scene_point(origin));
         let Some(size) = self.size else {
             return;
         };
-        let area = TuiRect::new(buffer_origin.x, buffer_origin.y, size.width, size.height);
+        let area = TuiRect::new(0, 0, size.width, size.height);
         if area.is_empty() {
             return;
         }
@@ -229,16 +230,19 @@ impl TuiElement for TuiContainer {
         }
 
         if let Some(background) = self.background {
-            buffer.set_style(area, TuiStyle::default().bg(background));
+            surface.set_style(origin, size, TuiStyle::default().bg(background));
         }
 
         if self.border {
-            draw_border(area, buffer, self.painted_border_style());
+            draw_border(origin, size, surface, self.painted_border_style());
         }
 
         let child_area = self.child_area(area);
-        self.child
-            .render(TuiPoint::new(child_area.x, child_area.y), buffer, ctx);
+        self.child.render(
+            origin.offset(i32::from(child_area.x), i32::from(child_area.y)),
+            surface,
+            ctx,
+        );
     }
 
     fn size(&self) -> Option<TuiSize> {
@@ -263,41 +267,66 @@ impl TuiElement for TuiContainer {
     }
 }
 
-/// Paints a single-cell box-drawing frame around the perimeter of `area`.
-fn draw_border(area: TuiRect, buffer: &mut TuiBuffer, style: TuiStyle) {
-    let right = area.right().saturating_sub(1);
-    let bottom = area.bottom().saturating_sub(1);
-    let multi_column = area.width > 1;
-    let multi_row = area.height > 1;
+/// Paints a single-cell box-drawing frame around the perimeter of `size`.
+fn draw_border(
+    origin: TuiScreenPosition,
+    size: TuiSize,
+    surface: &mut TuiPaintSurface<'_>,
+    style: TuiStyle,
+) {
+    let right = size.width.saturating_sub(1);
+    let bottom = size.height.saturating_sub(1);
+    let multi_column = size.width > 1;
+    let multi_row = size.height > 1;
 
-    for x in area.x..area.right() {
-        put(buffer, x, area.y, "─", style);
+    for x in 0..size.width {
+        put(surface, origin.offset(i32::from(x), 0), "─", style);
         if multi_row {
-            put(buffer, x, bottom, "─", style);
+            put(
+                surface,
+                origin.offset(i32::from(x), i32::from(bottom)),
+                "─",
+                style,
+            );
         }
     }
-    for y in area.y..area.bottom() {
-        put(buffer, area.x, y, "│", style);
+    for y in 0..size.height {
+        put(surface, origin.offset(0, i32::from(y)), "│", style);
         if multi_column {
-            put(buffer, right, y, "│", style);
+            put(
+                surface,
+                origin.offset(i32::from(right), i32::from(y)),
+                "│",
+                style,
+            );
         }
     }
 
-    put(buffer, area.x, area.y, "┌", style);
+    put(surface, origin, "┌", style);
     if multi_column {
-        put(buffer, right, area.y, "┐", style);
+        put(surface, origin.offset(i32::from(right), 0), "┐", style);
     }
     if multi_row {
-        put(buffer, area.x, bottom, "└", style);
+        put(surface, origin.offset(0, i32::from(bottom)), "└", style);
     }
     if multi_column && multi_row {
-        put(buffer, right, bottom, "┘", style);
+        put(
+            surface,
+            origin.offset(i32::from(right), i32::from(bottom)),
+            "┘",
+            style,
+        );
     }
 }
 
-/// Writes a single styled glyph at `(x, y)`, ignoring out-of-bounds positions.
-fn put(buffer: &mut TuiBuffer, x: u16, y: u16, symbol: &str, style: TuiStyle) {
-    if let Some(cell) = buffer.cell_mut((x, y)) {
+/// Writes a single styled glyph, ignoring out-of-bounds positions.
+fn put(
+    surface: &mut TuiPaintSurface<'_>,
+    position: TuiScreenPosition,
+    symbol: &str,
+    style: TuiStyle,
+) {
+    if let Some(cell) = surface.cell_mut(position) {
         cell.set_symbol(symbol).set_style(style);
     }
 }

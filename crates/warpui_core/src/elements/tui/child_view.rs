@@ -17,8 +17,9 @@
 //!   the action origin for the duration of the subtree's dispatch.
 
 use super::{
-    TuiBuffer, TuiConstraint, TuiElement, TuiEvent, TuiEventContext, TuiLayoutContext,
-    TuiPaintContext, TuiPoint, TuiPresentationContext, TuiScreenPoint, TuiSize, TuiViewMapContext,
+    TuiConstraint, TuiElement, TuiEvent, TuiEventContext, TuiLayoutContext, TuiPaintContext,
+    TuiPaintSurface, TuiPresentationContext, TuiScreenPoint, TuiScreenPosition, TuiSize,
+    TuiViewMapContext,
 };
 #[cfg(test)]
 use crate::EntityIdMap;
@@ -97,13 +98,13 @@ impl TuiElement for TuiChildView {
 
     fn render(
         &mut self,
-        buffer_origin: TuiPoint,
-        buffer: &mut TuiBuffer,
+        origin: TuiScreenPosition,
+        surface: &mut TuiPaintSurface<'_>,
         ctx: &mut TuiPaintContext,
     ) {
-        self.origin = Some(ctx.screen_point(buffer_origin));
+        self.origin = Some(ctx.scene_point(origin));
         ctx.use_view(self.view_id, |child, ctx| {
-            child.render(buffer_origin, buffer, ctx)
+            child.render(origin, surface, ctx)
         });
     }
 

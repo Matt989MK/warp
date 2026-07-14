@@ -4,11 +4,11 @@ use std::rc::Rc;
 use ratatui::style::{Color, Modifier, Style};
 
 use super::TuiFlex;
-use crate::elements::tui::test_support::{render_to_lines, with_event_context, with_paint_context};
+use crate::elements::tui::test_support::{render_to_lines, with_event_context, with_paint_surface};
 use crate::elements::tui::{
     TuiBuffer, TuiBufferExt, TuiChildView, TuiConstraint, TuiElement, TuiEvent, TuiEventHandler,
-    TuiLayoutContext, TuiParentElement, TuiPoint, TuiPresentationContext, TuiRect, TuiSize,
-    TuiText,
+    TuiLayoutContext, TuiParentElement, TuiPresentationContext, TuiRect, TuiScreenPosition,
+    TuiSize, TuiText,
 };
 use crate::elements::CrossAxisAlignment;
 use crate::event::KeyEventDetails;
@@ -250,7 +250,9 @@ fn center_positions_child_along_cross_axis() {
             let size = row.layout(TuiConstraint::tight(TuiSize::new(5, 3)), &mut ctx, app_ctx);
             assert_eq!(size, TuiSize::new(5, 3));
             let mut buffer = TuiBuffer::empty(TuiRect::new(0, 0, 5, 3));
-            with_paint_context(|ctx| row.render(TuiPoint::new(0, 0), &mut buffer, ctx));
+            with_paint_surface(&mut buffer, |surface, ctx| {
+                row.render(TuiScreenPosition::new(0, 0), surface, ctx)
+            });
             assert_eq!(buffer.to_lines(), vec!["     ", "A    ", "     "],);
         });
     });
@@ -272,7 +274,9 @@ fn end_positions_child_along_cross_axis() {
             let size = column.layout(TuiConstraint::tight(TuiSize::new(5, 1)), &mut ctx, app_ctx);
             assert_eq!(size, TuiSize::new(5, 1));
             let mut buffer = TuiBuffer::empty(TuiRect::new(0, 0, 5, 1));
-            with_paint_context(|ctx| column.render(TuiPoint::new(0, 0), &mut buffer, ctx));
+            with_paint_surface(&mut buffer, |surface, ctx| {
+                column.render(TuiScreenPosition::new(0, 0), surface, ctx)
+            });
             assert_eq!(buffer.to_lines(), vec!["    A"]);
         });
     });
@@ -292,7 +296,9 @@ fn row_children_keep_their_own_styles() {
             layout_at(&mut row, TuiSize::new(4, 1), app_ctx);
 
             let mut buffer = TuiBuffer::empty(TuiRect::new(0, 0, 4, 1));
-            with_paint_context(|ctx| row.render(TuiPoint::new(0, 0), &mut buffer, ctx));
+            with_paint_surface(&mut buffer, |surface, ctx| {
+                row.render(TuiScreenPosition::new(0, 0), surface, ctx)
+            });
 
             let left_cell = &buffer[(0, 0)];
             assert_eq!(left_cell.symbol(), "a");

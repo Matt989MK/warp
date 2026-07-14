@@ -4,8 +4,8 @@ use std::rc::Rc;
 use super::TuiClipped;
 use crate::elements::tui::test_support::{dispatch_presented_event, render_to_lines};
 use crate::elements::tui::{
-    TuiBuffer, TuiConstraint, TuiElement, TuiEvent, TuiFlex, TuiHoverable, TuiLayoutContext,
-    TuiPaintContext, TuiPoint, TuiRect, TuiScreenPoint, TuiSize, TuiText,
+    TuiConstraint, TuiElement, TuiEvent, TuiFlex, TuiHoverable, TuiLayoutContext, TuiPaintContext,
+    TuiPaintSurface, TuiPoint, TuiRect, TuiScreenPoint, TuiScreenPosition, TuiSize, TuiText,
 };
 use crate::elements::MouseStateHandle;
 use crate::event::ModifiersState;
@@ -27,8 +27,8 @@ impl TuiElement for MissingRetainedSize {
     /// Paints nothing.
     fn render(
         &mut self,
-        _buffer_origin: TuiPoint,
-        _buffer: &mut TuiBuffer,
+        _origin: TuiScreenPosition,
+        _surface: &mut TuiPaintSurface<'_>,
         _ctx: &mut TuiPaintContext,
     ) {
     }
@@ -42,6 +42,16 @@ fn render_requires_the_child_to_retain_its_layout_size() {
         TuiClipped::new(MissingRetainedSize.finish()),
         TuiSize::new(1, 1),
     );
+}
+
+/// Composes absolute origins through nested scratch surfaces.
+#[test]
+fn nested_clipping_preserves_the_requested_logical_rows() {
+    let inner =
+        TuiClipped::new(TuiText::new("a\nb\nc\nd").truncate().finish()).with_viewport_origin_y(1);
+    let outer = TuiClipped::new(inner.finish()).with_viewport_origin_y(1);
+
+    assert_eq!(render_to_lines(outer, TuiSize::new(1, 2)), vec!["c", "d"],);
 }
 
 #[test]
@@ -93,11 +103,11 @@ impl TuiElement for CursorElement {
 
     fn render(
         &mut self,
-        buffer_origin: TuiPoint,
-        _buffer: &mut TuiBuffer,
+        position: TuiScreenPosition,
+        _surface: &mut TuiPaintSurface<'_>,
         ctx: &mut TuiPaintContext,
     ) {
-        let origin = ctx.screen_point(buffer_origin);
+        let origin = ctx.scene_point(position);
         self.origin = Some(origin);
         ctx.set_terminal_cursor(TuiScreenPoint::new(
             origin.x.saturating_add(i32::from(self.cursor.0)),

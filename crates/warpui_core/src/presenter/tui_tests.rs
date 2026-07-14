@@ -12,9 +12,9 @@ use instant::Instant;
 
 use super::TuiPresenter;
 use crate::elements::tui::{
-    TuiAnimated, TuiBuffer, TuiBufferExt, TuiChildView, TuiConstraint, TuiElement,
-    TuiLayoutContext, TuiPaintContext, TuiPoint, TuiPresentationContext, TuiRect, TuiRectExt,
-    TuiScreenPoint, TuiSize, TuiStyle,
+    TuiAnimated, TuiBufferExt, TuiChildView, TuiConstraint, TuiElement, TuiLayoutContext,
+    TuiPaintContext, TuiPaintSurface, TuiPresentationContext, TuiRect, TuiRectExt, TuiScreenPoint,
+    TuiScreenPosition, TuiSize,
 };
 use crate::platform::WindowStyle;
 use crate::{
@@ -59,19 +59,19 @@ impl TuiElement for TextDouble {
 
     fn render(
         &mut self,
-        buffer_origin: TuiPoint,
-        buffer: &mut TuiBuffer,
+        origin: TuiScreenPosition,
+        surface: &mut TuiPaintSurface<'_>,
         ctx: &mut TuiPaintContext,
     ) {
-        self.origin = Some(ctx.screen_point(buffer_origin));
+        self.origin = Some(ctx.scene_point(origin));
         let size = self.size.unwrap();
-        buffer.set_stringn(
-            buffer_origin.x,
-            buffer_origin.y,
-            &self.text,
-            usize::from(size.width),
-            TuiStyle::default(),
-        );
+        for (column, character) in self.text.chars().take(usize::from(size.width)).enumerate() {
+            if let Some(cell) =
+                surface.cell_mut(origin.offset(i32::try_from(column).unwrap_or(i32::MAX), 0))
+            {
+                cell.set_char(character);
+            }
+        }
     }
 
     fn size(&self) -> Option<TuiSize> {
@@ -131,18 +131,22 @@ impl TuiElement for ColumnDouble {
 
     fn render(
         &mut self,
-        buffer_origin: TuiPoint,
-        buffer: &mut TuiBuffer,
+        origin: TuiScreenPosition,
+        surface: &mut TuiPaintSurface<'_>,
         ctx: &mut TuiPaintContext,
     ) {
-        self.origin = Some(ctx.screen_point(buffer_origin));
+        self.origin = Some(ctx.scene_point(origin));
         let size = self.size.unwrap();
-        let area = TuiRect::new(buffer_origin.x, buffer_origin.y, size.width, size.height);
+        let area = TuiRect::new(0, 0, size.width, size.height);
         let mut remaining = area;
         for (child, size) in self.children.iter_mut().zip(&self.child_sizes) {
             let (row, rest) = remaining.split_top(size.height);
             let child_area = TuiRect::new(row.x, row.y, size.width.min(row.width), row.height);
-            child.render(TuiPoint::new(child_area.x, child_area.y), buffer, ctx);
+            child.render(
+                origin.offset(i32::from(child_area.x), i32::from(child_area.y)),
+                surface,
+                ctx,
+            );
             remaining = rest;
         }
     }
@@ -210,17 +214,17 @@ impl TuiElement for ContainerDouble {
 
     fn render(
         &mut self,
-        buffer_origin: TuiPoint,
-        buffer: &mut TuiBuffer,
+        origin: TuiScreenPosition,
+        surface: &mut TuiPaintSurface<'_>,
         ctx: &mut TuiPaintContext,
     ) {
-        self.origin = Some(ctx.screen_point(buffer_origin));
+        self.origin = Some(ctx.scene_point(origin));
         let size = self.size.unwrap();
-        let area = TuiRect::new(buffer_origin.x, buffer_origin.y, size.width, size.height);
+        let area = TuiRect::new(0, 0, size.width, size.height);
         let fill = self.fill.to_string();
         for y in area.y..area.bottom() {
             for x in area.x..area.right() {
-                if let Some(cell) = buffer.cell_mut((x, y)) {
+                if let Some(cell) = surface.cell_mut(origin.offset(i32::from(x), i32::from(y))) {
                     cell.set_symbol(&fill);
                 }
             }
@@ -232,8 +236,11 @@ impl TuiElement for ContainerDouble {
             self.child_size.width.min(inner.width),
             self.child_size.height.min(inner.height),
         );
-        self.child
-            .render(TuiPoint::new(child_area.x, child_area.y), buffer, ctx);
+        self.child.render(
+            origin.offset(i32::from(child_area.x), i32::from(child_area.y)),
+            surface,
+            ctx,
+        );
     }
 
     fn size(&self) -> Option<TuiSize> {
@@ -280,11 +287,11 @@ impl TuiElement for CursorDouble {
 
     fn render(
         &mut self,
-        buffer_origin: TuiPoint,
-        buffer: &mut TuiBuffer,
+        position: TuiScreenPosition,
+        surface: &mut TuiPaintSurface<'_>,
         ctx: &mut TuiPaintContext,
     ) {
-        let origin = ctx.screen_point(buffer_origin);
+        let origin = ctx.scene_point(position);
         self.origin = Some(origin);
         ctx.set_terminal_cursor(TuiScreenPoint::new(
             origin.x.saturating_add(i32::from(self.offset.0)),
@@ -292,13 +299,13 @@ impl TuiElement for CursorDouble {
             origin.z_index,
         ));
         let size = self.size.unwrap();
-        buffer.set_stringn(
-            buffer_origin.x,
-            buffer_origin.y,
-            "INPUT",
-            usize::from(size.width),
-            TuiStyle::default(),
-        );
+        for (column, character) in "INPUT".chars().take(usize::from(size.width)).enumerate() {
+            if let Some(cell) =
+                surface.cell_mut(position.offset(i32::try_from(column).unwrap_or(i32::MAX), 0))
+            {
+                cell.set_char(character);
+            }
+        }
     }
     fn size(&self) -> Option<TuiSize> {
         self.size
@@ -329,8 +336,8 @@ impl TuiElement for RepaintDouble {
 
     fn render(
         &mut self,
-        _buffer_origin: TuiPoint,
-        _buffer: &mut TuiBuffer,
+        _origin: TuiScreenPosition,
+        _surface: &mut TuiPaintSurface<'_>,
         ctx: &mut TuiPaintContext,
     ) {
         ctx.repaint_after(self.delay);

@@ -1,6 +1,27 @@
 //! Retained screen geometry used by TUI input dispatch.
 
 use super::{TuiPoint, TuiSize};
+/// A signed absolute position in terminal screen space.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TuiScreenPosition {
+    pub x: i32,
+    pub y: i32,
+}
+
+impl TuiScreenPosition {
+    /// Creates an absolute terminal-space position.
+    pub const fn new(x: i32, y: i32) -> Self {
+        Self { x, y }
+    }
+
+    /// Returns this position translated by the signed cell offset.
+    pub fn offset(self, x: i32, y: i32) -> Self {
+        Self {
+            x: self.x.saturating_add(x),
+            y: self.y.saturating_add(y),
+        }
+    }
+}
 
 /// Paint-order index for a normal or overlay TUI scene layer.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -35,6 +56,15 @@ impl TuiScreenPoint {
     /// Creates a terminal-space point on `z_index`.
     pub const fn new(x: i32, y: i32, z_index: TuiZIndex) -> Self {
         Self { x, y, z_index }
+    }
+    /// Attaches `z_index` to an absolute terminal-space position.
+    pub const fn from_position(position: TuiScreenPosition, z_index: TuiZIndex) -> Self {
+        Self::new(position.x, position.y, z_index)
+    }
+
+    /// Returns this point's absolute position without its scene layer.
+    pub const fn position(self) -> TuiScreenPosition {
+        TuiScreenPosition::new(self.x, self.y)
     }
 
     /// Returns the same position on a different scene layer.

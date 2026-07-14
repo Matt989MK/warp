@@ -4,8 +4,8 @@
 use std::time::Duration;
 
 use super::{
-    TuiBuffer, TuiConstraint, TuiElement, TuiEvent, TuiEventContext, TuiLayoutContext,
-    TuiPaintContext, TuiPoint, TuiPresentationContext, TuiScreenPoint, TuiSize,
+    TuiConstraint, TuiElement, TuiEvent, TuiEventContext, TuiLayoutContext, TuiPaintContext,
+    TuiPaintSurface, TuiPresentationContext, TuiScreenPoint, TuiScreenPosition, TuiSize,
 };
 use crate::AppContext;
 
@@ -70,12 +70,12 @@ impl TuiElement for TuiAnimated {
 
     fn render(
         &mut self,
-        buffer_origin: TuiPoint,
-        buffer: &mut TuiBuffer,
+        origin: TuiScreenPosition,
+        surface: &mut TuiPaintSurface<'_>,
         ctx: &mut TuiPaintContext,
     ) {
         if let Some(child) = &mut self.child {
-            child.render(buffer_origin, buffer, ctx);
+            child.render(origin, surface, ctx);
         }
         ctx.repaint_after(self.repaint_interval);
     }

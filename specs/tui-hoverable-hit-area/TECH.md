@@ -21,7 +21,7 @@ The GUI framework already has the desired contract:
 
 See [`elements/gui/mod.rs:106-179 @ eba8ef7`](https://github.com/warpdotdev/warp/blob/eba8ef71648f49028052e7a8dfc7803900ee4b82/crates/warpui_core/src/elements/gui/mod.rs#L106-L179), [`elements/gui/hoverable.rs:405-431 @ eba8ef7`](https://github.com/warpdotdev/warp/blob/eba8ef71648f49028052e7a8dfc7803900ee4b82/crates/warpui_core/src/elements/gui/hoverable.rs#L405-L431), and [`scene.rs:416-505 @ eba8ef7`](https://github.com/warpdotdev/warp/blob/eba8ef71648f49028052e7a8dfc7803900ee4b82/crates/warpui_core/src/scene.rs#L416-L505).
 
-The TUI implementation will adopt that model. The terminal-specific adaptation is that paint geometry and buffer coordinates cannot be identical. `TuiClipped` renders a complete child into a temporary ratatui buffer rooted at `(0, 0)` and copies only the visible rows into the destination buffer ([`clipped.rs:61-139 @ eba8ef7`](https://github.com/warpdotdev/warp/blob/eba8ef71648f49028052e7a8dfc7803900ee4b82/crates/warpui_core/src/elements/tui/clipped.rs#L61-L139)). The scratch buffer remains, while `TuiPaintContext` tracks how buffer-local coordinates map to signed terminal-space coordinates.
+The TUI implementation will adopt that model. Elements use signed absolute terminal-space coordinates for placement, retained geometry, and child composition. Ratatui's unsigned buffer-local coordinates are a private paint-backend detail: `TuiPaintSurface` maps absolute positions into whichever buffer it owns. `TuiClipped` renders a complete child into a temporary ratatui buffer rooted at `(0, 0)` and copies only the visible rows into the destination buffer ([`clipped.rs:61-139 @ eba8ef7`](https://github.com/warpdotdev/warp/blob/eba8ef71648f49028052e7a8dfc7803900ee4b82/crates/warpui_core/src/elements/tui/clipped.rs#L61-L139)); its scratch surface privately maps the child's unchanged absolute origin to that local buffer origin.
 
 ## End-to-end flow
 
@@ -41,9 +41,10 @@ Pointer input always targets the last completely painted element tree and sceneâ
 
 ### Retained TUI geometry
 
-Add signed, cell-based scene geometry alongside ratatui's unsigned buffer geometry:
+Add signed, cell-based screen and scene geometry alongside ratatui's private unsigned buffer geometry:
 
-- `TuiScreenPoint`: signed `x`/`y` plus `TuiZIndex`.
+- `TuiScreenPosition`: signed absolute terminal-space `x`/`y`, used for element placement.
+- `TuiScreenPoint`: a `TuiScreenPosition` plus `TuiZIndex`, used for retained scene geometry.
 - `TuiScreenRect`: signed origin plus `TuiSize`, with intersection and point-containment helpers.
 - `TuiZIndex`: normal and overlay layer indices, matching GUI `ZIndex`.
 - `TuiClipBounds`: active layer, explicit bound, active-layer intersection, or unbounded, matching GUI `ClipBounds`.
@@ -63,8 +64,8 @@ pub trait TuiElement {
 
     fn render(
         &mut self,
-        buffer_origin: TuiPoint,
-        buffer: &mut TuiBuffer,
+        origin: TuiScreenPosition,
+        surface: &mut TuiPaintSurface<'_>,
         ctx: &mut TuiPaintContext,
     );
 
@@ -88,7 +89,7 @@ pub trait TuiElement {
 }
 ```
 
-The `buffer_origin` render parameter is buffer-local because ratatui widgets require unsigned buffer coordinates. The `origin()` accessor is always the retained signed screen origin. An element must obtain that value by converting `buffer_origin` through `TuiPaintContext`; it must never store the buffer-local point directly. Its paint rectangle is `TuiRect::new(buffer_origin.x, buffer_origin.y, size.width, size.height)`.
+The `origin` render parameter is always signed absolute terminal space. An element that retains geometry obtains its `TuiScreenPoint` by attaching the active scene z-index through `TuiPaintContext`; parents derive absolute child origins by adding their retained layout offsets. Elements never receive a raw ratatui buffer or buffer-local origin.
 
 Every concrete element must retain or delegate its measured size. Elements that own a visual or interaction boundary retain their screen origin during paint. Transparent wrappers may delegate `size` and `origin` when their geometry is exactly their child's, matching GUI wrapper behavior.
 
@@ -98,36 +99,44 @@ The hardware terminal cursor is paint output, matching GUI editor cursors that a
 
 The existing `present` pass remains between layout and paint. It is geometry-independent and continues to build child-view embeddings through `TuiPresentationContext`, which are reported to `AppContext` for focus ancestry and responder-chain propagation. It is not folded into mutable paint.
 
-### Paint context and scratch-buffer transforms
+### Paint context and paint surfaces
 
 Extend `TuiPaintContext` in [`elements/tui/mod.rs:105-167 @ eba8ef7`](https://github.com/warpdotdev/warp/blob/eba8ef71648f49028052e7a8dfc7803900ee4b82/crates/warpui_core/src/elements/tui/mod.rs#L105-L167) with:
 
 - a mutable `TuiScene`;
-- a stack of signed buffer-to-screen offsets;
-- helpers that convert a buffer-local point or rectangle into screen geometry;
-- scoped push/pop helpers for buffer mappings and scene layers;
+- helpers that attach the active z-index to an absolute screen position;
+- scoped push/pop helpers for scene layers;
 - paint-time hardware cursor submission;
 - the existing child-view map and repaint deadline.
 
-At the root, buffer `(0, 0)` maps to terminal `(0, 0)`. Normal containers pass buffer-local child origins, and each element converts its origin through the active mapping before caching it.
+Add `TuiPaintSurface`, which temporarily borrows one ratatui buffer and privately retains the mapping from an absolute screen origin to that buffer's unsigned local origin. Its public paint operations accept only absolute positions and sizes:
+
+- render a ratatui widget within absolute bounds;
+- apply a style to absolute bounds;
+- read or write a cell at an absolute position;
+- copy cells from a completed scratch buffer into absolute destination positions.
+
+The surface performs checked conversion at the write boundary. Positions not representable in the active buffer return no cell or skip the paint operation; they never saturate or clamp into a different valid cell. Whole-rectangle widget operations require their mapped bounds to fit the active buffer, while per-cell and style operations intersect with the buffer's addressable area.
+
+At the root, absolute terminal `(0, 0)` maps to buffer `(0, 0)`. Normal containers pass absolute child origins. Elements performing only structural composition never convert coordinates.
 
 `TuiClipped` keeps its current scratch-buffer rendering strategy:
 
-1. Cache the viewport's screen origin and start a scene layer clipped to its visible bounds.
+1. Cache the viewport's absolute screen origin and start a scene layer clipped to its visible bounds.
 2. Allocate the full logical child scratch buffer at local `(0, 0)`.
-3. Push a buffer-to-screen mapping from scratch `(0, 0)` to the child's signed logical terminal origin, offset upward by `viewport_origin_y`.
-4. Paint the child into the scratch buffer. Child origins and hit records are converted through the mapping and clipped by the scene layer.
-5. Copy the visible scratch rows into the destination buffer.
-6. Pop the mapping and scene layer.
+3. Derive the child's absolute logical origin by offsetting the viewport origin upward by `viewport_origin_y`.
+4. Create a scratch `TuiPaintSurface` mapping that same absolute child origin to scratch `(0, 0)`, then pass the unchanged absolute origin to the child. Child origins and hit records therefore need no coordinate conversion and are clipped by the scene layer.
+5. Copy the visible scratch rows into the destination surface.
+6. Drop the scratch surface and pop the scene layer.
 
-Mapping and layer helpers must restore state through scoped guards or closure-based APIs, including early returns. Debug assertions verify balanced stacks at the end of root paint.
+Layer helpers must restore state through scoped guards or closure-based APIs, including early returns. A scratch surface's buffer borrow and mapping cannot outlive the scratch buffer.
 
 This separates two concerns:
 
-- ratatui buffer coordinates remain unsigned and local to the current render target;
-- retained geometry and hit testing always use signed terminal-space coordinates.
+- element placement, retained geometry, and hit testing always use signed absolute terminal-space coordinates;
+- ratatui buffer coordinates remain unsigned, local to one render target, and private to `TuiPaintSurface`.
 
-Scene clipping does not proxy or intercept ratatui buffer writes. Outside `TuiClipped`, the layout invariant guarantees that each retained element size fits its parent constraint and destination buffer. Every element paints the exact rectangle formed from `buffer_origin + size()`. `TuiClipped` allocates a scratch buffer large enough for both the child's retained logical size and the visible viewport before painting it. Elements that perform manual cell writes must continue using checked `cell_mut` access.
+Scene clipping does not proxy or intercept ratatui buffer writes. Outside `TuiClipped`, the layout invariant guarantees that each retained element size fits its parent constraint and destination surface. Every element paints the exact absolute rectangle formed from `origin + size()`. `TuiClipped` allocates a scratch buffer large enough for both the child's retained logical size and the visible viewport before painting it. Elements that perform manual cell writes use the surface's checked absolute cell API.
 
 ### TUI hit scene
 
@@ -155,12 +164,12 @@ The initial implementation may store hit rectangles in a vector because TUI scen
 
 ### Paint-time origin and child placement
 
-Paint becomes the single top-down placement pass, matching GUI. Parents use cached child sizes to calculate child origins once and call mutable child `render`. Cursor-owning leaves submit the terminal cursor during that pass, and event dispatch consumes retained child origins rather than reconstructing slots.
+Paint becomes the single top-down placement pass, matching GUI. Parents use cached child sizes to calculate absolute child origins once and call mutable child `render`. Cursor-owning leaves submit the terminal cursor during that pass, and event dispatch consumes retained child origins rather than reconstructing slots.
 
 For `TuiFlex`:
 
-- cache the flex's size during layout and screen origin during paint;
-- place each child from its retained measured size;
+- cache the flex's size during layout and absolute screen origin during paint;
+- place each child by adding its retained relative layout offset to the flex's absolute origin;
 - start-aligned children keep their measured cross-axis size;
 - stretched children fill because layout supplies a tight cross-axis constraint;
 - centered and end-aligned children receive the corresponding origin offset;
@@ -170,7 +179,7 @@ The content-sized rule fixes the reported bug structurally: the header text and 
 
 Other geometry-owning parents apply the same pattern:
 
-- `TuiContainer` caches its own bounds and paints its child at the retained padding/border offset.
+- `TuiContainer` caches its own bounds, paints its background and border through the absolute surface API, and paints its child at the absolute origin plus the retained padding/border offset.
 - `TuiViewportedList` paints each visible element at its viewport origin; clipping supplies visible bounds.
 - `TuiConstrainedBox` and other transparent wrappers delegate geometry when their bounds equal the child's.
 - `TuiAnimated` paints its current child mutably and delegates retained geometry.
@@ -236,8 +245,8 @@ Dispatch follows GUI structural broadcast:
 The trait change must land atomically with all production implementations:
 
 1. Inventory full-slot visual dependencies and classify each as intentionally tight/stretch or content-sized.
-2. Add signed scene geometry, `TuiScene`, and transform/clip support to `TuiPaintContext`.
-3. Change `TuiElement` render, geometry, presentation, and dispatch APIs; move terminal cursor output to `TuiPaintContext`.
+2. Add signed screen and scene geometry, `TuiScene`, and clip support to `TuiPaintContext`.
+3. Add `TuiPaintSurface` and change `TuiElement` render, geometry, presentation, and dispatch APIs; move terminal cursor output to `TuiPaintContext`.
 4. Migrate leaf elements to retain size and paint-time origin.
 5. Migrate transparent wrappers to delegate geometry and broadcast dispatch.
 6. Migrate geometry-owning parents: flex, container, constrained box, viewported list, scrollable, and clipped.
@@ -252,7 +261,8 @@ Do not retain an area-passing compatibility dispatch method. A partial migration
 ### Geometry and scene unit tests
 
 - Signed screen rectangles intersect correctly with visible terminal bounds.
-- Buffer-local points map to screen coordinates through nested offsets.
+- Absolute screen positions map to root and scratch buffer coordinates through `TuiPaintSurface`.
+- Invalid or out-of-range absolute writes fail closed rather than clamping into another cell.
 - Scene layers intersect active clips correctly.
 - Normal and overlay z-order coverage matches GUI semantics.
 - Click-through layers do not cover lower targets.
@@ -264,7 +274,7 @@ Do not retain an area-passing compatibility dispatch method. A partial migration
 - `TuiFlex` retains content-sized bounds for start alignment and full cross-axis bounds for stretch.
 - Center/end alignment changes retained origins without changing measured size.
 - `TuiContainer` includes its border/padding in its own bounds and places the child at the retained inner origin.
-- `TuiClipped` maps scratch rows to signed logical screen rows and exposes only the viewport intersection.
+- `TuiClipped` passes one absolute child origin through retained geometry while its scratch surface maps that origin to local `(0, 0)`, and exposes only the viewport intersection.
 - Nested clipped/viewported elements preserve transforms and clips.
 - `TuiChildView` retains host and child geometry while preserving action attribution.
 - Paint-submitted cursor placement uses retained origins and excludes clipped or covered cursors.
@@ -295,9 +305,9 @@ Do not retain an area-passing compatibility dispatch method. A partial migration
 
 ## Risks and mitigations
 
-- **Buffer/screen coordinate drift:** keep conversion APIs on `TuiPaintContext`; elements must not construct screen origins directly. Cover nested clipping and nonzero root origins in tests.
+- **Surface/screen mapping drift:** construct each `TuiPaintSurface` with an explicit absolute-to-buffer anchor, keep conversion private, and use checked non-saturating conversion. Cover nested clipping, negative logical origins, and nonzero root origins in tests.
 - **Screen/local input drift:** centralize inverse coordinate conversion on `TuiEventContext`; test editor clicks and captured drags under nested clipping.
-- **Unbalanced transform or layer stacks:** use scoped helpers and assert root paint restores both stacks.
+- **Unbalanced scene layers:** use scoped helpers and assert root paint restores the layer stack.
 - **Stale element/scene pairs:** publish them together after paint; dispatch never reads current terminal dimensions or newly rendered-but-unpainted child trees.
 - **Unexpected event fan-out:** mirror GUI child-before-parent behavior and add overlap tests for handlers that return `true`.
 - **Over-recorded occlusion:** only paint primitives and explicit surfaces add hit records; structural layout elements remain transparent.

@@ -32,8 +32,9 @@
 use std::sync::MutexGuard;
 
 use super::{
-    TuiBuffer, TuiConstraint, TuiElement, TuiEvent, TuiEventContext, TuiLayoutContext,
-    TuiPaintContext, TuiPoint, TuiPresentationContext, TuiScreenPoint, TuiSize, TuiZIndex,
+    TuiConstraint, TuiElement, TuiEvent, TuiEventContext, TuiLayoutContext, TuiPaintContext,
+    TuiPaintSurface, TuiPoint, TuiPresentationContext, TuiScreenPoint, TuiScreenPosition, TuiSize,
+    TuiZIndex,
 };
 use crate::elements::{MouseState, MouseStateHandle};
 use crate::AppContext;
@@ -109,12 +110,12 @@ impl TuiElement for TuiHoverable {
 
     fn render(
         &mut self,
-        buffer_origin: TuiPoint,
-        buffer: &mut TuiBuffer,
+        origin: TuiScreenPosition,
+        surface: &mut TuiPaintSurface<'_>,
         ctx: &mut TuiPaintContext,
     ) {
-        self.origin = Some(ctx.screen_point(buffer_origin));
-        self.child.render(buffer_origin, buffer, ctx);
+        self.origin = Some(ctx.scene_point(origin));
+        self.child.render(origin, surface, ctx);
         self.child_max_z_index = Some(ctx.scene.max_active_z_index());
     }
 

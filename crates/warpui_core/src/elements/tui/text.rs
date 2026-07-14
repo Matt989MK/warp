@@ -26,11 +26,11 @@
 use std::mem;
 
 use ratatui::text::{Line, Span, Text};
-use ratatui::widgets::{Paragraph, Widget, Wrap};
+use ratatui::widgets::{Paragraph, Wrap};
 
 use super::{
-    TuiBuffer, TuiConstraint, TuiElement, TuiLayoutContext, TuiPaintContext, TuiPoint,
-    TuiScreenPoint, TuiSize, TuiStyle,
+    TuiConstraint, TuiElement, TuiLayoutContext, TuiPaintContext, TuiPaintSurface, TuiScreenPoint,
+    TuiScreenPosition, TuiSize, TuiStyle,
 };
 use crate::AppContext;
 
@@ -150,20 +150,18 @@ impl TuiElement for TuiText {
 
     fn render(
         &mut self,
-        buffer_origin: TuiPoint,
-        buffer: &mut TuiBuffer,
+        origin: TuiScreenPosition,
+        surface: &mut TuiPaintSurface<'_>,
         ctx: &mut TuiPaintContext,
     ) {
-        self.origin = Some(ctx.screen_point(buffer_origin));
+        self.origin = Some(ctx.scene_point(origin));
         let Some(size) = self.size else {
             return;
         };
-        let area =
-            ratatui::layout::Rect::new(buffer_origin.x, buffer_origin.y, size.width, size.height);
-        if area.is_empty() {
+        if size.width == 0 || size.height == 0 {
             return;
         }
-        Widget::render(self.paragraph(), area, buffer);
+        surface.render_widget(self.paragraph(), origin, size);
     }
 
     fn size(&self) -> Option<TuiSize> {

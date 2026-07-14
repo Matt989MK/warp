@@ -14,9 +14,9 @@ use std::ops::Range;
 use string_offset::{ByteOffset, CharOffset};
 
 use super::{
-    TuiBuffer, TuiConstraint, TuiElement, TuiEvent, TuiEventContext, TuiGridPoint,
-    TuiLayoutContext, TuiLocalPoint, TuiPaintContext, TuiPoint, TuiPresentationContext, TuiRect,
-    TuiScreenPoint, TuiScrollableElement, TuiSize, TuiViewMapContext,
+    TuiConstraint, TuiElement, TuiEvent, TuiEventContext, TuiGridPoint, TuiLayoutContext,
+    TuiLocalPoint, TuiPaintContext, TuiPaintSurface, TuiPresentationContext, TuiScreenPoint,
+    TuiScreenPosition, TuiScrollableElement, TuiSize, TuiViewMapContext,
 };
 use crate::elements::SmartSelectFn;
 use crate::text::word_boundaries::WordBoundariesPolicy;
@@ -74,8 +74,9 @@ pub trait TuiSelectableElement: TuiScrollableElement {
     fn render_selection(
         &self,
         selection: &TuiSelectionHandle,
-        area: TuiRect,
-        buffer: &mut TuiBuffer,
+        origin: TuiScreenPosition,
+        size: TuiSize,
+        surface: &mut TuiPaintSurface<'_>,
         ctx: &mut TuiPaintContext,
     );
 
@@ -227,17 +228,16 @@ where
 
     fn render(
         &mut self,
-        buffer_origin: TuiPoint,
-        buffer: &mut TuiBuffer,
+        origin: TuiScreenPosition,
+        surface: &mut TuiPaintSurface<'_>,
         ctx: &mut TuiPaintContext,
     ) {
-        self.child.render(buffer_origin, buffer, ctx);
+        self.child.render(origin, surface, ctx);
         let Some(size) = self.child.size() else {
             return;
         };
-        let area = TuiRect::new(buffer_origin.x, buffer_origin.y, size.width, size.height);
         self.child
-            .render_selection(&self.selection, area, buffer, ctx);
+            .render_selection(&self.selection, origin, size, surface, ctx);
     }
 
     fn size(&self) -> Option<TuiSize> {

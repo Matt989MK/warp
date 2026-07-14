@@ -49,7 +49,7 @@ mod text;
 mod viewported_list;
 
 pub use animated::TuiAnimated;
-pub use buffer::{Cell, Color, Modifier, TuiBuffer, TuiBufferExt, TuiStyle};
+pub use buffer::{Cell, Color, Modifier, TuiBuffer, TuiBufferExt, TuiPaintSurface, TuiStyle};
 pub use child_view::TuiChildView;
 pub use clipped::TuiClipped;
 pub use collapsible::tui_collapsible;
@@ -65,7 +65,10 @@ pub use geometry::{
 };
 pub use hoverable::TuiHoverable;
 pub use parent::TuiParentElement;
-pub use scene::{TuiClipBounds, TuiLocalPoint, TuiScene, TuiScreenPoint, TuiScreenRect, TuiZIndex};
+pub use scene::{
+    TuiClipBounds, TuiLocalPoint, TuiScene, TuiScreenPoint, TuiScreenPosition, TuiScreenRect,
+    TuiZIndex,
+};
 pub use scrollable::{TuiScrollable, TuiScrollableElement};
 pub use selectable::{
     point_after_col, TuiRowGlyph, TuiRowResize, TuiSelectable, TuiSelectableElement,
@@ -133,8 +136,6 @@ pub struct TuiPaintContext<'a> {
     pub rendered_views: &'a mut EntityIdMap<Box<dyn TuiElement>>,
     /// Retained clip and hit geometry produced during paint.
     pub scene: TuiScene,
-    /// Buffer-local to terminal-space offsets for nested scratch buffers.
-    buffer_to_screen_offsets: Vec<(i32, i32)>,
     /// The earliest repaint deadline requested by any element this frame.
     repaint_at: Option<Instant>,
     /// Hardware terminal cursor submitted during paint.
@@ -153,47 +154,13 @@ impl<'a> TuiPaintContext<'a> {
         Self {
             rendered_views,
             scene: TuiScene::default(),
-            buffer_to_screen_offsets: vec![(0, 0)],
             repaint_at: None,
             terminal_cursor: None,
         }
     }
-
-    /// Converts a buffer-local point to signed terminal-space geometry.
-    pub fn screen_point(&self, point: TuiPoint) -> TuiScreenPoint {
-        let (x_offset, y_offset) = *self
-            .buffer_to_screen_offsets
-            .last()
-            .expect("the TUI paint context always has a root buffer mapping");
-        TuiScreenPoint::new(
-            i32::from(point.x).saturating_add(x_offset),
-            i32::from(point.y).saturating_add(y_offset),
-            self.scene.z_index(),
-        )
-    }
-
-    /// Converts a buffer-local rectangle to terminal-space geometry.
-    pub fn screen_rect(&self, rect: TuiRect) -> TuiScreenRect {
-        TuiScreenRect::new(
-            self.screen_point(TuiPoint::new(rect.x, rect.y)),
-            rect.as_size(),
-        )
-    }
-
-    /// Runs `f` with a scratch-buffer mapping to `screen_origin`.
-    pub fn with_buffer_mapping<R>(
-        &mut self,
-        buffer_origin: TuiPoint,
-        screen_origin: TuiScreenPoint,
-        f: impl FnOnce(&mut Self) -> R,
-    ) -> R {
-        self.buffer_to_screen_offsets.push((
-            screen_origin.x.saturating_sub(i32::from(buffer_origin.x)),
-            screen_origin.y.saturating_sub(i32::from(buffer_origin.y)),
-        ));
-        let result = f(self);
-        self.buffer_to_screen_offsets.pop();
-        result
+    /// Attaches the active scene layer to an absolute screen position.
+    pub fn scene_point(&self, position: TuiScreenPosition) -> TuiScreenPoint {
+        TuiScreenPoint::from_position(position, self.scene.z_index())
     }
 
     /// Submits the hardware cursor for this frame, preferring higher layers.
@@ -267,7 +234,6 @@ impl<'a> TuiPaintContext<'a> {
 
     /// Finishes paint and returns its retained scene and repaint request.
     pub(crate) fn finish(self) -> (TuiScene, Option<Instant>, Option<TuiScreenPoint>) {
-        debug_assert_eq!(self.buffer_to_screen_offsets.len(), 1);
         debug_assert!(self.scene.is_at_root_layer());
         (self.scene, self.repaint_at, self.terminal_cursor)
     }
@@ -287,8 +253,8 @@ impl TuiViewMapContext for TuiPaintContext<'_> {
 ///   [`TuiConstraint::clamp`]). The context carries the presenter's
 ///   pre-rendered view map so [`TuiChildView`](crate::elements::tui::TuiChildView)
 ///   can retrieve its child element.
-/// - [`render`](TuiElement::render): paint at a buffer-local origin, retaining
-///   the corresponding signed screen origin through [`TuiPaintContext`].
+/// - [`render`](TuiElement::render): paint at an absolute screen origin through
+///   a [`TuiPaintSurface`], retaining scene geometry through [`TuiPaintContext`].
 /// - [`present`](TuiElement::present): participate in the child-view recursion
 ///   so the presenter can record parent/child view relationships (default:
 ///   nothing — only container/child-view elements override this).
@@ -307,7 +273,9 @@ pub trait TuiElement {
         app: &AppContext,
     ) -> TuiSize;
 
-    /// Paints this element at `buffer_origin`. `ctx` carries the
+    /// Paints this element at absolute `origin`. `surface` owns the active
+    /// ratatui buffer and accepts only absolute-coordinate paint operations.
+    /// `ctx` carries the
     /// presenter's pre-rendered view map so [`TuiChildView`] can look up and
     /// render its child element without caching it locally, and collects
     /// repaint requests from animated elements
@@ -316,8 +284,8 @@ pub trait TuiElement {
     /// [`TuiChildView`]: crate::elements::tui::TuiChildView
     fn render(
         &mut self,
-        buffer_origin: TuiPoint,
-        buffer: &mut TuiBuffer,
+        origin: TuiScreenPosition,
+        surface: &mut TuiPaintSurface<'_>,
         ctx: &mut TuiPaintContext,
     );
 
@@ -381,8 +349,8 @@ impl TuiElement for () {
 
     fn render(
         &mut self,
-        _buffer_origin: TuiPoint,
-        _buffer: &mut TuiBuffer,
+        _origin: TuiScreenPosition,
+        _surface: &mut TuiPaintSurface<'_>,
         _ctx: &mut TuiPaintContext,
     ) {
     }
@@ -446,17 +414,21 @@ pub(crate) mod test_support {
     use std::rc::Rc;
 
     use super::{
-        TuiBufferExt, TuiElement, TuiEvent, TuiEventContext, TuiPaintContext, TuiRect, TuiScene,
-        TuiSize,
+        TuiBuffer, TuiBufferExt, TuiElement, TuiEvent, TuiEventContext, TuiPaintContext,
+        TuiPaintSurface, TuiRect, TuiScene, TuiSize,
     };
     use crate::presenter::tui::{TuiFrame, TuiPresenter};
     use crate::{App, AppContext, EntityId, EntityIdMap};
 
-    /// Runs `f` with a paint context over a fresh, empty view map — the
-    /// common harness for leaf-element paint tests.
-    pub(crate) fn with_paint_context<R>(f: impl FnOnce(&mut TuiPaintContext) -> R) -> R {
+    /// Runs `f` with an identity-mapped surface and fresh paint context.
+    pub(crate) fn with_paint_surface<R>(
+        buffer: &mut TuiBuffer,
+        f: impl FnOnce(&mut TuiPaintSurface<'_>, &mut TuiPaintContext<'_>) -> R,
+    ) -> R {
         let mut rendered_views = EntityIdMap::default();
-        f(&mut TuiPaintContext::new(&mut rendered_views))
+        let mut ctx = TuiPaintContext::new(&mut rendered_views);
+        let mut surface = TuiPaintSurface::new(buffer);
+        f(&mut surface, &mut ctx)
     }
     /// Runs `f` with dispatch state over an empty scene and view map.
     pub(crate) fn with_event_context<R>(f: impl FnOnce(&mut TuiEventContext<'_>) -> R) -> R {

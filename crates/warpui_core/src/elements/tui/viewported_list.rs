@@ -12,8 +12,9 @@ use std::rc::Rc;
 use super::selectable::{row_glyphs, row_text, TuiSelectionHandle};
 use super::{
     TuiBuffer, TuiClipped, TuiConstraint, TuiElement, TuiEvent, TuiEventContext, TuiGridPoint,
-    TuiLayoutContext, TuiPaintContext, TuiPoint, TuiPresentationContext, TuiRect, TuiRowResize,
-    TuiScreenPoint, TuiScrollableElement, TuiSelectableElement, TuiSelectionSpan, TuiSize,
+    TuiLayoutContext, TuiPaintContext, TuiPaintSurface, TuiPresentationContext, TuiRect,
+    TuiRowResize, TuiScreenPoint, TuiScreenPosition, TuiScrollableElement, TuiSelectableElement,
+    TuiSelectionSpan, TuiSize,
 };
 use crate::AppContext;
 
@@ -132,41 +133,41 @@ where
     fn render_selection(
         &self,
         selection: &TuiSelectionHandle,
-        area: TuiRect,
-        buffer: &mut TuiBuffer,
+        origin: TuiScreenPosition,
+        size: TuiSize,
+        surface: &mut TuiPaintSurface<'_>,
         _ctx: &mut TuiPaintContext,
     ) {
         let Some(resolved) = self.state.resolved_viewport() else {
             return;
         };
-        let visible_height = area.height.saturating_sub(resolved.screen_offset).min(
+        let visible_height = size.height.saturating_sub(resolved.screen_offset).min(
             resolved
                 .content_height
                 .saturating_sub(resolved.window.scroll_top)
                 .min(usize::from(u16::MAX)) as u16,
         );
-        let mut snapshot = TuiBuffer::empty(TuiRect::new(0, 0, area.width, visible_height));
+        let mut snapshot = TuiBuffer::empty(TuiRect::new(0, 0, size.width, visible_height));
         for row in 0..visible_height {
-            for col in 0..area.width {
-                snapshot[(col, row)] = buffer[(
-                    area.x.saturating_add(col),
-                    area.y
-                        .saturating_add(resolved.screen_offset)
-                        .saturating_add(row),
-                )]
-                    .clone();
+            for col in 0..size.width {
+                let position = origin.offset(
+                    i32::from(col),
+                    i32::from(resolved.screen_offset.saturating_add(row)),
+                );
+                if let Some(cell) = surface.cell(position) {
+                    snapshot[(col, row)] = cell.clone();
+                }
             }
         }
         *self.selection_snapshot.borrow_mut() = Some((resolved, snapshot));
-
-        if !selection.validate_width(area.width) {
+        if !selection.validate_width(size.width) {
             return;
         }
         let Some(range) = selection.range() else {
             return;
         };
         let viewport_bottom = resolved.window.scroll_top.saturating_add(usize::from(
-            area.height.saturating_sub(resolved.screen_offset),
+            size.height.saturating_sub(resolved.screen_offset),
         ));
         let first_row = max(range.start.row, resolved.window.scroll_top);
         let end_row_exclusive = if range.end.col == 0 {
@@ -177,9 +178,8 @@ where
         let last_row = min(end_row_exclusive, viewport_bottom);
         let mut selection_rects = Vec::new();
         for row in first_row..last_row {
-            let y = area
-                .y
-                .saturating_add(resolved.screen_offset)
+            let y = resolved
+                .screen_offset
                 .saturating_add(row.saturating_sub(resolved.window.scroll_top) as u16);
             let start_col = if row == range.start.row {
                 range.start.col
@@ -189,19 +189,17 @@ where
             let end_col = if row == range.end.row {
                 range.end.col
             } else {
-                area.width
+                size.width
             };
             if start_col < end_col {
-                selection_rects.push(TuiRect::new(
-                    area.x.saturating_add(start_col),
-                    y,
-                    end_col.saturating_sub(start_col).min(area.width),
-                    1,
+                selection_rects.push((
+                    origin.offset(i32::from(start_col), i32::from(y)),
+                    TuiSize::new(end_col.saturating_sub(start_col).min(size.width), 1),
                 ));
             }
         }
-        for rect in selection_rects {
-            toggle_selection_reverse(buffer, rect);
+        for (origin, size) in selection_rects {
+            toggle_selection_reverse(surface, origin, size);
         }
     }
 
@@ -336,20 +334,24 @@ fn layout_visible_elements(
         .collect()
 }
 
-/// Renders canonical visible elements into `area`.
+/// Renders canonical visible elements at an absolute viewport origin.
 fn render_visible_elements(
     visible_elements: &mut [VisibleElement],
-    area: TuiRect,
-    buffer: &mut TuiBuffer,
+    origin: TuiScreenPosition,
+    size: TuiSize,
+    surface: &mut TuiPaintSurface<'_>,
     ctx: &mut TuiPaintContext,
 ) {
+    let area = TuiRect::new(0, 0, size.width, size.height);
     for visible in visible_elements {
         let Some(slot) = visible.slot(area) else {
             continue;
         };
-        visible
-            .element
-            .render(TuiPoint::new(slot.x, slot.y), buffer, ctx);
+        visible.element.render(
+            origin.offset(i32::from(slot.x), i32::from(slot.y)),
+            surface,
+            ctx,
+        );
     }
 }
 
@@ -366,15 +368,31 @@ fn render_viewport_content(
         layout_visible_elements(content, window, 0, available_width, ctx, app);
     let mut buffer = TuiBuffer::empty(area);
     let mut paint_ctx = TuiPaintContext::new(ctx.rendered_views);
-    render_visible_elements(&mut visible_elements, area, &mut buffer, &mut paint_ctx);
+    {
+        let origin = TuiScreenPosition::new(0, 0);
+        let mut surface = TuiPaintSurface::new(&mut buffer);
+        render_visible_elements(
+            &mut visible_elements,
+            origin,
+            area.as_size(),
+            &mut surface,
+            &mut paint_ctx,
+        );
+    }
     buffer
 }
 
-/// Toggles reverse video over a selected rectangle.
-fn toggle_selection_reverse(buffer: &mut TuiBuffer, rect: TuiRect) {
-    for row in rect.y..rect.bottom() {
-        for col in rect.x..rect.right() {
-            let cell = &mut buffer[(col, row)];
+/// Toggles reverse video over selected absolute bounds.
+fn toggle_selection_reverse(
+    surface: &mut TuiPaintSurface<'_>,
+    origin: TuiScreenPosition,
+    size: TuiSize,
+) {
+    for row in 0..size.height {
+        for col in 0..size.width {
+            let Some(cell) = surface.cell_mut(origin.offset(i32::from(col), i32::from(row))) else {
+                continue;
+            };
             if cell.modifier.contains(super::Modifier::REVERSED) {
                 cell.modifier.remove(super::Modifier::REVERSED);
             } else {
@@ -727,16 +745,15 @@ where
 
     fn render(
         &mut self,
-        buffer_origin: TuiPoint,
-        buffer: &mut TuiBuffer,
+        origin: TuiScreenPosition,
+        surface: &mut TuiPaintSurface<'_>,
         ctx: &mut TuiPaintContext,
     ) {
-        self.origin = Some(ctx.screen_point(buffer_origin));
+        self.origin = Some(ctx.scene_point(origin));
         let Some(size) = self.size else {
             return;
         };
-        let area = TuiRect::new(buffer_origin.x, buffer_origin.y, size.width, size.height);
-        render_visible_elements(&mut self.visible_elements, area, buffer, ctx);
+        render_visible_elements(&mut self.visible_elements, origin, size, surface, ctx);
     }
 
     fn size(&self) -> Option<TuiSize> {

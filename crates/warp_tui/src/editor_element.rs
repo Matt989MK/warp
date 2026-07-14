@@ -29,9 +29,9 @@ use warp_editor::render::model::{
     CharCellTemporaryBlock, DisplayLattice, DisplayRow, DisplayRowKind,
 };
 use warpui_core::elements::tui::{
-    Modifier, TuiBuffer, TuiConstraint, TuiElement, TuiEvent, TuiEventContext, TuiFlex,
-    TuiGridPoint, TuiLayoutContext, TuiLocalPoint, TuiPaintContext, TuiParentElement, TuiPoint,
-    TuiRect, TuiScreenPoint, TuiSize, TuiStyle, TuiText,
+    Modifier, TuiConstraint, TuiElement, TuiEvent, TuiEventContext, TuiFlex, TuiGridPoint,
+    TuiLayoutContext, TuiLocalPoint, TuiPaintContext, TuiPaintSurface, TuiParentElement,
+    TuiScreenPoint, TuiScreenPosition, TuiSize, TuiStyle, TuiText,
 };
 use warpui_core::{AppContext, ModelHandle};
 
@@ -610,26 +610,25 @@ impl TuiElement for TuiEditorElement {
 
     fn render(
         &mut self,
-        buffer_origin: TuiPoint,
-        buffer: &mut TuiBuffer,
+        origin: TuiScreenPosition,
+        surface: &mut TuiPaintSurface<'_>,
         ctx: &mut TuiPaintContext,
     ) {
-        self.origin = Some(ctx.screen_point(buffer_origin));
+        self.origin = Some(ctx.scene_point(origin));
         let Some(size) = self.size else {
             return;
         };
-        let area = TuiRect::new(buffer_origin.x, buffer_origin.y, size.width, size.height);
-        self.column.render(buffer_origin, buffer, ctx);
+        self.column.render(origin, surface, ctx);
         if !self.selected_spans.is_empty() {
             let reversed = TuiStyle::default().add_modifier(Modifier::REVERSED);
             for &(row_in_view, start_col, end_col) in &self.selected_spans {
-                let y = area.y.saturating_add(row_in_view);
-                let x = area.x.saturating_add(start_col);
                 let width = end_col.saturating_sub(start_col);
-                if y < area.y + area.height && width > 0 {
-                    let sel_rect =
-                        TuiRect::new(x, y, width.min(area.width.saturating_sub(start_col)), 1);
-                    buffer.set_style(sel_rect, reversed);
+                if row_in_view < size.height && width > 0 {
+                    surface.set_style(
+                        origin.offset(i32::from(start_col), i32::from(row_in_view)),
+                        TuiSize::new(width.min(size.width.saturating_sub(start_col)), 1),
+                        reversed,
+                    );
                 }
             }
         }
@@ -637,13 +636,15 @@ impl TuiElement for TuiEditorElement {
             && self.cursor_col < size.width
             && self.cursor_row_in_view < size.height
         {
-            let origin = self
+            let scene_origin = self
                 .origin
                 .expect("editor origin is retained before cursor paint");
             ctx.set_terminal_cursor(TuiScreenPoint::new(
-                origin.x.saturating_add(i32::from(self.cursor_col)),
-                origin.y.saturating_add(i32::from(self.cursor_row_in_view)),
-                origin.z_index,
+                scene_origin.x.saturating_add(i32::from(self.cursor_col)),
+                scene_origin
+                    .y
+                    .saturating_add(i32::from(self.cursor_row_in_view)),
+                scene_origin.z_index,
             ));
         }
     }

@@ -7,8 +7,8 @@
 
 use super::{
     TuiBuffer, TuiClipBounds, TuiConstraint, TuiElement, TuiEvent, TuiEventContext,
-    TuiLayoutContext, TuiPaintContext, TuiPoint, TuiPresentationContext, TuiRect, TuiScreenPoint,
-    TuiScreenRect, TuiSize,
+    TuiLayoutContext, TuiPaintContext, TuiPaintSurface, TuiPresentationContext, TuiRect,
+    TuiScreenPoint, TuiScreenPosition, TuiScreenRect, TuiSize,
 };
 use crate::AppContext;
 
@@ -103,17 +103,16 @@ impl TuiElement for TuiClipped {
 
     fn render(
         &mut self,
-        buffer_origin: TuiPoint,
-        buffer: &mut TuiBuffer,
+        origin: TuiScreenPosition,
+        surface: &mut TuiPaintSurface<'_>,
         ctx: &mut TuiPaintContext,
     ) {
-        let screen_origin = ctx.screen_point(buffer_origin);
+        let screen_origin = ctx.scene_point(origin);
         self.origin = Some(screen_origin);
         let Some(size) = self.size else {
             return;
         };
-        let area = TuiRect::new(buffer_origin.x, buffer_origin.y, size.width, size.height);
-        if area.is_empty() {
+        if size.width == 0 || size.height == 0 {
             return;
         }
         let child_size = self
@@ -123,34 +122,24 @@ impl TuiElement for TuiClipped {
         let child_area = TuiRect::new(
             0,
             0,
-            area.width.max(child_size.width),
-            self.child_height(area.height).max(child_size.height),
+            size.width.max(child_size.width),
+            self.child_height(size.height).max(child_size.height),
         );
         let mut child_buffer = TuiBuffer::empty(child_area);
         let clip = TuiScreenRect::new(screen_origin, size);
-        ctx.scene
-            .start_layer(TuiClipBounds::BoundedByActiveLayerAnd(clip));
-        let child_screen_origin = TuiScreenPoint::new(
-            screen_origin.x,
-            screen_origin
-                .y
-                .saturating_sub(i32::from(self.viewport_origin_y)),
-            ctx.scene.z_index(),
-        );
-        ctx.with_buffer_mapping(TuiPoint::new(0, 0), child_screen_origin, |ctx| {
-            self.child
-                .render(TuiPoint::new(0, 0), &mut child_buffer, ctx);
+        let child_origin = origin.offset(0, -i32::from(self.viewport_origin_y));
+        ctx.with_scene_layer(TuiClipBounds::BoundedByActiveLayerAnd(clip), |ctx| {
+            let mut child_surface = TuiPaintSurface::mapped(&mut child_buffer, child_origin);
+            self.child.render(child_origin, &mut child_surface, ctx);
         });
-        ctx.scene.stop_layer();
 
-        for y in 0..area.height {
+        for y in 0..size.height {
             let source_y = y.saturating_add(self.viewport_origin_y);
-            for x in 0..area.width {
-                if let Some(cell) =
-                    buffer.cell_mut((area.x.saturating_add(x), area.y.saturating_add(y)))
-                {
-                    *cell = child_buffer[(x, source_y)].clone();
-                }
+            for x in 0..size.width {
+                surface.set_cell(
+                    origin.offset(i32::from(x), i32::from(y)),
+                    child_buffer[(x, source_y)].clone(),
+                );
             }
         }
     }

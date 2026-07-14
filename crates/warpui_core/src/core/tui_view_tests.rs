@@ -6,7 +6,8 @@
 
 use super::*;
 use crate::elements::tui::{
-    TuiBuffer, TuiConstraint, TuiElement, TuiLayoutContext, TuiPaintContext, TuiPoint, TuiSize,
+    TuiConstraint, TuiElement, TuiLayoutContext, TuiPaintContext, TuiPaintSurface,
+    TuiScreenPosition, TuiSize,
 };
 use crate::platform::WindowStyle;
 
@@ -160,8 +161,8 @@ impl TuiElement for TuiEmpty {
 
     fn render(
         &mut self,
-        _buffer_origin: TuiPoint,
-        _buffer: &mut TuiBuffer,
+        _origin: TuiScreenPosition,
+        _surface: &mut TuiPaintSurface<'_>,
         _ctx: &mut TuiPaintContext,
     ) {
     }

@@ -16,7 +16,7 @@ use warp_editor::model::CoreEditorModel;
 use warpui::EntityIdMap;
 use warpui_core::elements::tui::{
     TuiBuffer, TuiConstraint, TuiElement, TuiEvent, TuiEventContext, TuiLayoutContext,
-    TuiPaintContext, TuiPoint, TuiRect, TuiScene, TuiSize,
+    TuiPaintContext, TuiPaintSurface, TuiPoint, TuiRect, TuiScene, TuiScreenPosition, TuiSize,
 };
 use warpui_core::event::{KeyEventDetails, ModifiersState};
 use warpui_core::keymap::Keystroke;
@@ -245,7 +245,10 @@ fn cursor_and_height(
     let area = TuiRect::new(0, 0, size.width, size.height);
     let mut buffer = TuiBuffer::empty(area);
     let mut paint_ctx = TuiPaintContext::new(&mut rendered_views);
-    element.render(TuiPoint::new(0, 0), &mut buffer, &mut paint_ctx);
+    {
+        let mut surface = TuiPaintSurface::new(&mut buffer);
+        element.render(TuiScreenPosition::new(0, 0), &mut surface, &mut paint_ctx);
+    }
     let cursor = paint_ctx
         .terminal_cursor()
         .and_then(|point| Some((u16::try_from(point.x).ok()?, u16::try_from(point.y).ok()?)));
@@ -736,7 +739,14 @@ fn paint_event_scene(element: &mut dyn TuiElement, area: TuiRect) -> Rc<TuiScene
     let mut rendered_views = EntityIdMap::default();
     let mut buffer = TuiBuffer::empty(area);
     let mut paint_ctx = TuiPaintContext::new(&mut rendered_views);
-    element.render(TuiPoint::new(area.x, area.y), &mut buffer, &mut paint_ctx);
+    {
+        let mut surface = TuiPaintSurface::new(&mut buffer);
+        element.render(
+            TuiScreenPosition::new(i32::from(area.x), i32::from(area.y)),
+            &mut surface,
+            &mut paint_ctx,
+        );
+    }
     Rc::new(paint_ctx.scene.clone())
 }
 
@@ -1138,7 +1148,14 @@ fn shell_mode_offsets_cursor_by_gutter() {
             let mut rendered_views = EntityIdMap::default();
             let mut buffer = TuiBuffer::empty(area);
             let mut paint_ctx = TuiPaintContext::new(&mut rendered_views);
-            element.render(TuiPoint::new(area.x, area.y), &mut buffer, &mut paint_ctx);
+            {
+                let mut surface = TuiPaintSurface::new(&mut buffer);
+                element.render(
+                    TuiScreenPosition::new(i32::from(area.x), i32::from(area.y)),
+                    &mut surface,
+                    &mut paint_ctx,
+                );
+            }
             let cursor = paint_ctx.terminal_cursor().and_then(|point| {
                 Some((u16::try_from(point.x).ok()?, u16::try_from(point.y).ok()?))
             });

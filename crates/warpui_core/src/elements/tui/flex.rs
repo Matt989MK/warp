@@ -40,9 +40,9 @@
 //! children's, clamped to the constraint.
 
 use super::{
-    TuiBuffer, TuiConstraint, TuiElement, TuiEvent, TuiEventContext, TuiLayoutContext,
-    TuiPaintContext, TuiPoint, TuiPresentationContext, TuiRect, TuiRectExt, TuiScreenPoint,
-    TuiSize,
+    TuiConstraint, TuiElement, TuiEvent, TuiEventContext, TuiLayoutContext, TuiPaintContext,
+    TuiPaintSurface, TuiPresentationContext, TuiRect, TuiRectExt, TuiScreenPoint,
+    TuiScreenPosition, TuiSize,
 };
 use crate::elements::{Axis, CrossAxisAlignment};
 use crate::AppContext;
@@ -361,15 +361,15 @@ impl TuiElement for TuiFlex {
 
     fn render(
         &mut self,
-        buffer_origin: TuiPoint,
-        buffer: &mut TuiBuffer,
+        origin: TuiScreenPosition,
+        surface: &mut TuiPaintSurface<'_>,
         ctx: &mut TuiPaintContext,
     ) {
-        self.origin = Some(ctx.screen_point(buffer_origin));
+        self.origin = Some(ctx.scene_point(origin));
         let Some(size) = self.size else {
             return;
         };
-        let area = TuiRect::new(buffer_origin.x, buffer_origin.y, size.width, size.height);
+        let area = TuiRect::new(0, 0, size.width, size.height);
         let axis = self.axis;
         let alignment = self.cross_axis_alignment;
         for ((child, size), slot) in self
@@ -379,9 +379,11 @@ impl TuiElement for TuiFlex {
             .zip(Self::child_slots(axis, area, &self.child_sizes))
         {
             let rect = Self::child_rect_for(axis, alignment, slot, *size);
-            child
-                .element
-                .render(TuiPoint::new(rect.x, rect.y), buffer, ctx);
+            child.element.render(
+                origin.offset(i32::from(rect.x), i32::from(rect.y)),
+                surface,
+                ctx,
+            );
         }
     }
 
