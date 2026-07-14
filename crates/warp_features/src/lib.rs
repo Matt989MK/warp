@@ -995,6 +995,10 @@ pub const RELEASE_FLAGS: &[FeatureFlag] = &[
     FeatureFlag::Autoupdate,
     FeatureFlag::Changelog,
     FeatureFlag::CrashReporting,
+    // Conductor: enable local Claude/Codex worker child-agents in release/OSS
+    // builds so a parent conversation can spawn worker agents locally, each
+    // with its own checklist (surfaced by the checklist dashboard, ctrl-t).
+    FeatureFlag::LocalClaudeCodexChildHarnesses,
     // Marked text is currently only supported on MacOS.
     #[cfg(target_os = "macos")]
     FeatureFlag::ImeMarkedText,
