@@ -21,6 +21,11 @@ use crate::tui_builder::TuiUiBuilder;
 /// task-list glyph used by agent blocks for visual consistency.
 const AGENT_HEADER_GLYPH: &str = "≡";
 
+/// Number of screenshots a worker is expected to attach for frontend work:
+/// one "before" and one "after", so the result can be inspected. The whip
+/// flags workers below this count.
+const REQUIRED_SCREENSHOTS: usize = 2;
+
 /// Renders the aggregated multi-agent checklist dashboard: a title row plus one
 /// labeled checklist section per live agent conversation. Reads everything from
 /// [`BlocklistAIHistoryModel`]; the result is a passive mirror of what each
@@ -55,9 +60,14 @@ pub(crate) fn render_checklist_dashboard(app: &AppContext) -> Box<dyn TuiElement
             .or_else(|| conversation.agent_name().map(|name| name.to_string()))
             .unwrap_or_else(|| "Agent".to_string());
 
+        // Distinguish the conductor (parent) from its worker child agents so
+        // the one window reads as a hierarchy.
+        let is_worker = conversation.is_child_agent_conversation();
+        let role = if is_worker { "worker" } else { "conductor" };
+
         let mut section = TuiFlex::column();
         section.add_child(
-            TuiText::new(format!("{AGENT_HEADER_GLYPH} {label}"))
+            TuiText::new(format!("{AGENT_HEADER_GLYPH} {label} · {role}"))
                 .with_style(builder.primary_text_style())
                 .finish(),
         );
@@ -108,6 +118,34 @@ pub(crate) fn render_checklist_dashboard(app: &AppContext) -> Box<dyn TuiElement
         // Indent the rows under the agent header, and separate agents with a
         // blank row below each section.
         section.add_child(TuiContainer::new(rows.finish()).with_padding_left(2).finish());
+
+        // The "whip": for worker agents, surface before/after screenshot
+        // status so frontend work can be inspected. A worker is expected to
+        // attach two artifacts (before + after); until it has, the row flags
+        // that they are still required. Green when satisfied, neutral gray
+        // (never yellow) while pending.
+        if is_worker {
+            let attached = conversation.artifacts().len();
+            let (text, style) = if attached >= REQUIRED_SCREENSHOTS {
+                (
+                    format!("before/after screenshots {attached}/{REQUIRED_SCREENSHOTS} attached"),
+                    builder.success_glyph_style(),
+                )
+            } else {
+                (
+                    format!(
+                        "before/after screenshots {attached}/{REQUIRED_SCREENSHOTS} — required before done"
+                    ),
+                    builder.muted_text_style(),
+                )
+            };
+            section.add_child(
+                TuiContainer::new(TuiText::new(text).with_style(style).finish())
+                    .with_padding_left(2)
+                    .finish(),
+            );
+        }
+
         column.add_child(
             TuiContainer::new(section.finish())
                 .with_padding_bottom(1)
